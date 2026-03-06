@@ -1,0 +1,530 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ResourceType {
+  simulator_bay
+  tee_time
+}
+
+enum BookingStatus {
+  held
+  confirmed
+  cancelled
+  no_show
+  completed
+}
+
+enum PaymentProvider {
+  stripe
+  square
+  gocardless
+}
+
+enum ImportStatus {
+  pending
+  validating
+  imported
+  failed
+}
+
+enum ReconciliationStatus {
+  clean
+  warning
+  mismatch
+}
+
+model Tenant {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  venues Venue[]
+  users  User[]
+}
+
+model Venue {
+  id          String   @id @default(cuid())
+  tenantId    String
+  name        String
+  timezone    String   @default("Europe/London")
+  currency    String   @default("GBP")
+  vatNumber   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tenant           Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  resources        Resource[]
+  bookings         Booking[]
+  bookingHolds     BookingHold[]
+  users            UserVenueRole[]
+  memberships      Membership[]
+  membershipPlans  MembershipPlan[]
+  paymentIntents   PaymentIntent[]
+  refunds          Refund[]
+  integrations     IntegrationConnection[]
+  webhooks         WebhookSubscription[]
+  reportExports    ReportExport[]
+  auditEvents      AuditEvent[]
+  importJobs       ImportJob[]
+  reconciliations  ReconciliationResult[]
+  idempotencyKeys  IdempotencyRecord[]
+  webhookEventLogs WebhookEventLog[]
+
+  @@index([tenantId])
+}
+
+model User {
+  id             String   @id @default(cuid())
+  tenantId       String
+  email          String
+  firstName      String
+  lastName       String
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberships     Membership[]
+  bookings        Booking[]
+  userVenueRoles  UserVenueRole[]
+  bookingCheckins CheckIn[]
+  auditEvents     AuditEvent[]
+
+  @@unique([tenantId, email])
+  @@index([tenantId])
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  tenantId    String
+  key         String
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  permissions Permission[]
+  assignments UserVenueRole[]
+
+  @@unique([tenantId, key])
+  @@index([tenantId])
+}
+
+model Permission {
+  id        String   @id @default(cuid())
+  tenantId  String
+  roleId    String
+  key       String
+  createdAt DateTime @default(now())
+
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, key])
+  @@index([tenantId])
+}
+
+model UserVenueRole {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String
+  venueId   String
+  roleId    String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, venueId, roleId])
+  @@index([tenantId, venueId])
+}
+
+model Resource {
+  id          String       @id @default(cuid())
+  tenantId    String
+  venueId     String
+  name        String
+  type        ResourceType
+  isActive    Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  venue            Venue              @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  availability     AvailabilityRule[]
+  blackouts        BlackoutWindow[]
+  bookings         Booking[]
+  holds            BookingHold[]
+  waitlistEntries  WaitlistEntry[]
+
+  @@index([tenantId, venueId, type])
+}
+
+model AvailabilityRule {
+  id          String   @id @default(cuid())
+  tenantId    String
+  resourceId  String
+  dayOfWeek   Int
+  startMinute Int
+  endMinute   Int
+  createdAt   DateTime @default(now())
+
+  resource Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, resourceId])
+}
+
+model BlackoutWindow {
+  id         String   @id @default(cuid())
+  tenantId   String
+  resourceId String
+  startsAt   DateTime
+  endsAt     DateTime
+  reason     String?
+  createdAt  DateTime @default(now())
+
+  resource Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, resourceId, startsAt])
+}
+
+model Booking {
+  id             String        @id @default(cuid())
+  tenantId       String
+  venueId        String
+  resourceId     String
+  memberId       String?
+  source         String
+  status         BookingStatus @default(confirmed)
+  partySize      Int
+  startsAt       DateTime
+  endsAt         DateTime
+  priceMinor     Int           @default(0)
+  currency       String        @default("GBP")
+  notes          String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  venue        Venue            @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  resource     Resource         @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  member       User?            @relation(fields: [memberId], references: [id])
+  checkIns     CheckIn[]
+  events       BookingEvent[]
+  paymentLinks PaymentIntent[]
+
+  @@index([tenantId, venueId, resourceId, startsAt])
+}
+
+model BookingHold {
+  id         String   @id @default(cuid())
+  tenantId   String
+  venueId    String
+  resourceId String
+  memberId   String?
+  partySize  Int
+  source     String
+  startsAt   DateTime
+  endsAt     DateTime
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+
+  venue    Venue    @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  resource Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, resourceId, startsAt, expiresAt])
+}
+
+model CheckIn {
+  id         String   @id @default(cuid())
+  tenantId   String
+  bookingId  String
+  userId     String?
+  checkedInAt DateTime @default(now())
+  notes      String?
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  user    User?   @relation(fields: [userId], references: [id])
+
+  @@index([tenantId, bookingId])
+}
+
+model WaitlistEntry {
+  id         String   @id @default(cuid())
+  tenantId   String
+  venueId    String
+  resourceId String
+  memberId   String?
+  partySize  Int
+  startsAt   DateTime
+  endsAt     DateTime
+  createdAt  DateTime @default(now())
+
+  resource Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, venueId, resourceId, startsAt])
+}
+
+model BookingEvent {
+  id         String   @id @default(cuid())
+  tenantId   String
+  bookingId  String
+  eventType  String
+  payload    Json?
+  createdAt  DateTime @default(now())
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, bookingId, createdAt])
+}
+
+model MembershipPlan {
+  id          String   @id @default(cuid())
+  tenantId    String
+  venueId     String
+  name        String
+  monthlyMinor Int
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  venue       Venue        @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  memberships Membership[]
+  benefits    BenefitRule[]
+
+  @@index([tenantId, venueId])
+}
+
+model Membership {
+  id          String   @id @default(cuid())
+  tenantId    String
+  venueId     String
+  userId      String
+  planId      String
+  active      Boolean  @default(true)
+  startedAt   DateTime @default(now())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan  MembershipPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, venueId, userId, planId])
+  @@index([tenantId, venueId])
+}
+
+model BenefitRule {
+  id            String   @id @default(cuid())
+  tenantId      String
+  planId        String
+  key           String
+  value         String
+  createdAt     DateTime @default(now())
+
+  plan MembershipPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, planId])
+}
+
+model PaymentIntent {
+  id               String          @id @default(cuid())
+  tenantId         String
+  venueId          String
+  bookingId        String?
+  provider         PaymentProvider
+  externalId       String?
+  amountMinor      Int
+  currency         String          @default("GBP")
+  status           String
+  idempotencyKey   String
+  metadata         Json?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  venue        Venue          @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  booking      Booking?       @relation(fields: [bookingId], references: [id])
+  transactions PaymentTransaction[]
+  refunds      Refund[]
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, venueId])
+}
+
+model PaymentTransaction {
+  id              String   @id @default(cuid())
+  tenantId        String
+  paymentIntentId String
+  eventType       String
+  amountMinor     Int
+  externalId      String?
+  createdAt       DateTime @default(now())
+
+  paymentIntent PaymentIntent @relation(fields: [paymentIntentId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, paymentIntentId])
+}
+
+model Refund {
+  id              String   @id @default(cuid())
+  tenantId        String
+  venueId         String
+  paymentIntentId String
+  provider        PaymentProvider
+  amountMinor     Int
+  reason          String?
+  idempotencyKey  String
+  createdAt       DateTime @default(now())
+
+  venue         Venue         @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  paymentIntent PaymentIntent @relation(fields: [paymentIntentId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, venueId])
+}
+
+model IdempotencyRecord {
+  id            String   @id @default(cuid())
+  tenantId      String
+  venueId       String
+  key           String
+  endpoint      String
+  requestHash   String
+  responseCode  Int
+  responseBody  Json
+  createdAt     DateTime @default(now())
+
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, key])
+  @@index([tenantId, venueId])
+}
+
+model IntegrationConnection {
+  id            String   @id @default(cuid())
+  tenantId      String
+  venueId       String
+  provider      String
+  status        String
+  config        Json?
+  connectedAt   DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, venueId, provider])
+  @@index([tenantId, venueId])
+}
+
+model WebhookSubscription {
+  id          String   @id @default(cuid())
+  tenantId    String
+  venueId     String
+  url         String
+  secret      String
+  active      Boolean  @default(true)
+  events      String[]
+  createdAt   DateTime @default(now())
+
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, venueId])
+}
+
+model WebhookEventLog {
+  id            String   @id @default(cuid())
+  tenantId      String
+  venueId       String
+  eventType     String
+  externalEventId String
+  payload       Json
+  status        String
+  createdAt     DateTime @default(now())
+
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, externalEventId])
+  @@index([tenantId, venueId, eventType])
+}
+
+model ReportExport {
+  id         String   @id @default(cuid())
+  tenantId   String
+  venueId    String
+  preset     String
+  format     String
+  status     String
+  storageKey String?
+  createdAt  DateTime @default(now())
+
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, venueId, preset])
+}
+
+model AuditEvent {
+  id         String   @id @default(cuid())
+  tenantId   String
+  venueId    String
+  userId     String?
+  entityType String
+  entityId   String
+  action     String
+  payload    Json?
+  createdAt  DateTime @default(now())
+
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  user  User? @relation(fields: [userId], references: [id])
+
+  @@index([tenantId, venueId, createdAt])
+}
+
+model ImportJob {
+  id          String      @id @default(cuid())
+  tenantId    String
+  venueId     String
+  sourceType  String
+  status      ImportStatus @default(pending)
+  summary     Json?
+  errors      Json?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, venueId, status])
+}
+
+model ReconciliationResult {
+  id           String               @id @default(cuid())
+  tenantId     String
+  venueId      String
+  periodDate   DateTime
+  status       ReconciliationStatus
+  totalBookings Int
+  totalRevenueMinor Int
+  mismatches   Json?
+  createdAt    DateTime             @default(now())
+
+  venue Venue @relation(fields: [venueId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, venueId, periodDate])
+  @@index([tenantId, venueId, status])
+}
+
+model ApiKey {
+  id         String   @id @default(cuid())
+  tenantId   String
+  venueId    String
+  name       String
+  keyHash    String
+  scopes     String[]
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+
+  @@index([tenantId, venueId])
+}

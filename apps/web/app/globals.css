@@ -1,0 +1,35 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-main: #08130f;
+  --bg-soft: #0f1f19;
+  --fg-main: #f4f6f1;
+  --accent: #c7a667;
+}
+
+body {
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at 10% 0%, rgba(79, 126, 95, 0.2), transparent 40%),
+    radial-gradient(circle at 100% 30%, rgba(199, 166, 103, 0.15), transparent 35%),
+    linear-gradient(135deg, var(--bg-main), var(--bg-soft));
+  color: var(--fg-main);
+}
+
+.card {
+  @apply rounded-2xl border border-fairway-700/60 bg-fairway-900/50 shadow-soft;
+}
+
+.input {
+  @apply w-full rounded-xl border border-fairway-700 bg-fairway-900/80 px-3 py-2 text-sm text-sand-50 focus:border-sand-300 focus:outline-none;
+}
+
+.button-primary {
+  @apply inline-flex items-center justify-center rounded-xl bg-sand-300 px-4 py-2 text-sm font-semibold text-charcoal transition hover:bg-sand-100;
+}
+
+.button-secondary {
+  @apply inline-flex items-center justify-center rounded-xl border border-fairway-500 px-4 py-2 text-sm font-medium text-fairway-100 transition hover:bg-fairway-700/40;
+}
